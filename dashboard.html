@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>India Market Watch</title>
+<style>
+:root{color-scheme:dark;--text:#eef2ff;--muted:#a0aec6;--accent:#65efcb;--line:#293753;--card:#121f34}*{box-sizing:border-box}
+body{margin:0;background:#091322;color:var(--text);font:16px/1.55 system-ui}
+main{max-width:1160px;margin:auto;padding:40px 24px 70px}header{border-bottom:1px solid var(--line);padding-bottom:25px;margin-bottom:24px}
+h1{font-size:clamp(2.2rem,6vw,4.6rem);line-height:1.03;letter-spacing:-.065em;margin:.25em 0}h2,h3,p{margin:0 0 12px}
+small,.muted{color:var(--muted)}.eyebrow{color:var(--accent);font-weight:700;letter-spacing:.11em;text-transform:uppercase}
+.layout{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px}.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin-bottom:16px}
+label{display:block;margin-bottom:12px;font-size:.875rem;color:var(--muted)}input,select,button{width:100%;font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--line);margin-top:3px;background:#0b1729;color:var(--text)}
+button{background:var(--accent);color:#0a2723;font-weight:750;cursor:pointer}button:disabled{opacity:.6}.check{display:flex;align-items:center;gap:8px}.check input{width:auto}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.metrics div{background:#0b1729;padding:13px;border-radius:12px}.metrics strong{display:block;font-size:1.4rem;overflow-wrap:anywhere;color:var(--accent)}
+ol{padding-left:1.4rem;margin-bottom:0}a{color:var(--accent)}.error{color:#ff9e9e;margin-bottom:12px}@media(max-width:720px){.layout{grid-template-columns:1fr}.metrics{grid-template-columns:1fr}}
+</style>
+<main>
+<header><small class="eyebrow">Synthetic replay · Indian equities</small><h1>India Market Watch</h1><p class="muted">Review an event, a 20-session momentum signal, and a hypothetical trade.</p><a href="/poster.png">Development poster</a></header>
+<div class="layout">
+<form class="panel" id="controls">
+<h2>Paper portfolio</h2>
+<label>Company<select name="symbol" required></select></label>
+<label>Replay date<select name="date" required></select></label>
+<label>Portfolio value (₹)<input name="equity" type="number" min="1" step=".01" value="100000" required></label>
+<label>Available cash (₹)<input name="cash" type="number" min="0" step=".01" value="95000" required></label>
+<label>Shares already held<input name="shares" type="number" min="0" value="0" required></label>
+<label>Maximum position (%)<input name="cap" type="number" min=".01" max="100" step=".01" value="5" required></label>
+<label class="check"><input name="explain" type="checkbox" value="1"> Request local Ollama explanation</label>
+<button>Run briefing</button>
+</form>
+<section aria-live="polite">
+<p id="error" class="error" role="alert" hidden></p>
+<div id="output" hidden>
+<div class="panel"><small id="date"></small><h2 id="company"></h2><div class="metrics">
+<div><small>Direction signal</small><strong id="direction"></strong></div><div><small>Paper action</small><strong id="action"></strong></div><div><small>Trade value before fees</small><strong id="trade"></strong></div>
+</div><p id="context" class="muted" style="margin-top:12px"></p></div>
+<div class="panel"><h3>Evidence</h3><p id="event"></p><p id="summary" class="muted"></p></div>
+<div class="panel"><h3>LangGraph run trace</h3><ol id="trace"></ol></div>
+<div class="panel"><h3>Fixed replay evaluation</h3><p id="evaluation"></p><small>Independent single-ticker strategy. Signals are executed at the following synthetic close with a 0.10% fee. Results are illustrative.</small></div>
+</div>
+</section>
+</div>
+</main>
+<script>
+const form = document.querySelector('#controls');
+const field = id => document.getElementById(id);
+const set = (id, value) => { field(id).textContent = value; };
+const money = new Intl.NumberFormat('en-IN', {style:'currency',currency:'INR'});
+const percent = new Intl.NumberFormat('en-IN', {style:'percent',maximumFractionDigits:2});
+async function get(path) {
+  const response = await fetch(path);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function options(input, values) {
+  for (const value of values) input.add(new Option(value, value));
+}
+async function run() {
+  const button = form.querySelector('button');
+  button.disabled = true;
+  field('error').hidden = true;
+  field('output').hidden = true;
+  try {
+    const report = await get('/api/brief?' + new URLSearchParams(new FormData(form)));
+    set('date', report.date + ' · illustrative market data');
+    set('company', report.symbol);
+    set('direction', report.direction);
+    set('action', report.action);
+    set('trade', money.format(report.trade_value));
+    const price = report.price === null ? 'No close available' : 'Close ' + money.format(report.price);
+    const momentum = report.momentum === null ? 'insufficient history' : 'momentum ' + percent.format(report.momentum);
+    set('context', price + ' · ' + momentum + ' · ' + Math.abs(report.quantity) + ' trade shares');
+    set('event', report.event ? report.event.title + ' — ' + report.event.detail : 'No matching recent event.');
+    set('summary', report.ai_summary || (form.elements.explain.checked ? 'Local model unavailable. Showing the rule-based result.' : ''));
+    field('trace').replaceChildren(...report.trace.map(step => {
+      const item = document.createElement('li');
+      item.textContent = step;
+      return item;
+    }));
+    if (report.symbol === 'DEMOIPO') {
+      set('evaluation', 'Insufficient history for replay evaluation.');
+    } else {
+      const evaluation = await get('/api/evaluate?symbol=' + encodeURIComponent(report.symbol));
+      set('evaluation', 'Strategy ' + percent.format(evaluation.strategy_return) + ' · Buy and hold ' +
+        percent.format(evaluation.baseline_return) + ' · Maximum drawdown ' + percent.format(evaluation.max_drawdown) +
+        ' · ' + evaluation.trades + ' trades · ' + evaluation.first_date + ' to ' + evaluation.last_date);
+    }
+    field('output').hidden = false;
+  } catch (error) {
+    set('error', error.message);
+    field('error').hidden = false;
+  } finally { button.disabled = false; }
+}
+form.addEventListener('submit', event => { event.preventDefault(); run(); });
+(async () => {
+  try {
+    const watchlist = await get('/api/watchlist');
+    options(form.elements.symbol, [...watchlist.core, watchlist.discovery]);
+    options(form.elements.date, [...watchlist.dates].reverse());
+    await run();
+  } catch (error) {
+    set('error', error.message);
+    field('error').hidden = false;
+  }
+})();
+</script>
+</html>
